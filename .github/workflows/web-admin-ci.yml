@@ -1,0 +1,43 @@
+name: Web Admin CI
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'web-admin/**'
+      - '.github/workflows/web-admin-ci.yml'
+  pull_request:
+    paths:
+      - 'web-admin/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web-admin/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web-admin
+        run: npm ci
+
+      - name: Build
+        working-directory: web-admin
+        run: npm run build
+
+      - name: Verify build output
+        working-directory: web-admin
+        run: |
+          if [ ! -f dist/index.html ]; then
+            echo "❌ Build failed — no dist/index.html"
+            exit 1
+          fi
+          SIZE=$(du -sk dist/ | cut -f1)
+          echo "✅ Build succeeded — dist/ is ${SIZE}KB"

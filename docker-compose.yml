@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: svg-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-shivalik_vyamshala}
+      POSTGRES_USER: ${DB_USER:-svg_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme_strong_password}
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-svg_user} -d ${DB_NAME:-shivalik_vyamshala}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: svg-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 4000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-shivalik_vyamshala}
+      DB_USER: ${DB_USER:-svg_user}
+      DB_PASSWORD: ${DB_PASSWORD:-changeme_strong_password}
+      JWT_SECRET: ${JWT_SECRET:-please_change_this_to_a_long_random_string_min_32_chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-please_change_this_too_different_long_random_string}
+      JWT_ACCESS_EXPIRY: 1h
+      JWT_REFRESH_EXPIRY: 7d
+      OTP_DEV_MODE: ${OTP_DEV_MODE:-true}
+      OTP_DEFAULT: ${OTP_DEFAULT:-123456}
+      WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
+      # Both staff (3000) and customer (3001) portals allowed
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000,http://localhost:3001}
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./uploads:/app/uploads
+
+  web-admin:
+    build:
+      context: ./web-admin
+      dockerfile: Dockerfile
+    container_name: svg-web-admin
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+  customer-web:
+    build:
+      context: ./customer-web
+      dockerfile: Dockerfile
+    container_name: svg-customer-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3001:3001"
+
+volumes:
+  postgres_data:
+    driver: local

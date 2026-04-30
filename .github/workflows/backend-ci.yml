@@ -1,0 +1,104 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'backend/**'
+      - 'database/**'
+      - '.github/workflows/backend-ci.yml'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'database/**'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: svg_user
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: shivalik_vyamshala
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Validate JS syntax
+        working-directory: backend
+        run: |
+          for f in src/**/*.js; do
+            node -c "$f" || (echo "❌ Syntax error in $f" && exit 1)
+          done
+          echo "✅ All backend files have valid syntax"
+
+      - name: Load database migrations
+        env:
+          PGPASSWORD: ci_test_password
+        run: |
+          for f in database/*.sql; do
+            echo "Loading $f..."
+            psql -h localhost -U svg_user -d shivalik_vyamshala -f "$f" -q
+          done
+
+      - name: Verify schema
+        env:
+          PGPASSWORD: ci_test_password
+        run: |
+          TABLES=$(psql -h localhost -U svg_user -d shivalik_vyamshala -t -A -c "SELECT COUNT(*) FROM pg_stat_user_tables;")
+          echo "Tables found: $TABLES"
+          if [ "$TABLES" -lt "30" ]; then
+            echo "❌ Expected 30+ tables, got $TABLES"
+            exit 1
+          fi
+          echo "✅ Schema verified"
+
+      - name: Smoke test - server starts and responds
+        working-directory: backend
+        env:
+          NODE_ENV: development
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: shivalik_vyamshala
+          DB_USER: svg_user
+          DB_PASSWORD: ci_test_password
+          JWT_SECRET: ci_test_secret_at_least_32_characters_long
+          JWT_REFRESH_SECRET: ci_different_refresh_secret_at_least_32_characters
+          OTP_DEV_MODE: 'true'
+          CORS_ORIGIN: http://localhost:3000
+        run: |
+          node src/server.js &
+          SERVER_PID=$!
+          sleep 5
+
+          # Health check
+          curl -f http://localhost:4000/health || (kill $SERVER_PID && exit 1)
+
+          # Auth flow
+          curl -f -X POST http://localhost:4000/api/auth/send-otp \
+            -H "Content-Type: application/json" \
+            -d '{"phone":"9999999999","userType":"staff"}' || (kill $SERVER_PID && exit 1)
+
+          kill $SERVER_PID
+          echo "✅ Server smoke test passed"
